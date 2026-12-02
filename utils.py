@@ -593,7 +593,7 @@ def feature_extractor(vec_name, tokenized_train, tokenized_val, pretrained_model
 
 def choose_model(model_name):
     if model_name == 'LogisticRegression':
-        return LogisticRegression(max_iter=2000, random_state=42)
+        return LogisticRegression(max_iter=4000, random_state=42)
 
     elif model_name == 'RandomForest':
         return RandomForestClassifier(random_state=42)
@@ -602,109 +602,174 @@ def choose_model(model_name):
         return MLPClassifier(max_iter=500, random_state=42, early_stopping=True)
 
 
+# def grid_search(vec_options, model_options, sw_options, X_train, y_train,
+#                 n_splits=3, minimize=False):
+
+#     global_best_train_fitness = float('inf') if minimize else float('-inf')
+#     global_best_val_fitness = float('inf') if minimize else float('-inf')
+#     best_combo = None
+
+#     # Pre-tokenize data for each stopword configuration
+#     pretokenized_dict = {
+#         sw: tokenize_with_stopwords(sw_mode=sw, X=X_train)
+#         for sw in sw_options
+#     }
+
+#     cv = StratifiedKFold(
+#         n_splits=n_splits,
+#         shuffle=True,
+#         random_state=42
+#     )
+
+#     splits = list(cv.split(X_train, y_train))
+
+#     total = len(vec_options) * len(sw_options) * len(model_options)
+#     counter = 0
+
+#     for vec_name in vec_options:
+
+#         for sw_option in sw_options:
+
+#             print(f'\nVectorizer: {vec_name} | Stopwords: {sw_option}')
+
+#             tokenized_data = pretokenized_dict[sw_option]
+
+#             # Store scores for each classification model
+#             scores = {
+#                 model: {'train': [], 'val': []}
+#                 for model in model_options
+#             }
+
+#             for train_index, val_index in splits:
+
+#                 tokenized_tr = [tokenized_data[i] for i in train_index]
+#                 tokenized_va = [tokenized_data[i] for i in val_index]
+
+#                 y_tr = y_train.iloc[train_index]
+#                 y_va = y_train.iloc[val_index]
+
+#                 # Feature extraction only once per fold
+#                 Xtrain_ft, Xval_ft = feature_extractor(
+#                     vec_name, tokenized_tr, tokenized_va
+#                 )
+
+#                 # Test all classification models
+#                 for model_name in model_options:
+
+#                     base_model = choose_model(model_name)
+#                     base_model.fit(Xtrain_ft, y_tr)
+
+#                     train_pred = base_model.predict(Xtrain_ft)
+#                     val_pred = base_model.predict(Xval_ft)
+
+#                     scores[model_name]['train'].append(
+#                         f1_score(y_tr, train_pred,
+#                                  average='macro', zero_division=0)
+#                     )
+
+#                     scores[model_name]['val'].append(
+#                         f1_score(y_va, val_pred,
+#                                  average='macro', zero_division=0)
+#                     )
+
+#             # Compare average CV scores for each model
+#             for model_name in model_options:
+
+#                 avg_train = np.mean(scores[model_name]['train'])
+#                 avg_val = np.mean(scores[model_name]['val'])
+
+#                 counter += 1
+
+#                 print(f'{counter}/{total} - {model_name}: '
+#                       f'Train={avg_train:.4f}, Val={avg_val:.4f}')
+
+#                 is_better = (
+#                     avg_val < global_best_val_fitness
+#                     if minimize
+#                     else avg_val > global_best_val_fitness
+#                 )
+
+#                 if is_better:
+#                     global_best_val_fitness = avg_val
+#                     global_best_train_fitness = avg_train
+#                     best_combo = (vec_name, model_name, sw_option)
+
+#     print(f'\nBest combo: {best_combo}')
+#     print(f'Train fitness: {global_best_train_fitness}')
+#     print(f'Validation fitness: {global_best_val_fitness}')
+
+#     return best_combo, global_best_train_fitness, global_best_val_fitness
+
 def grid_search(vec_options, model_options, sw_options, X_train, y_train,
                 n_splits=3, minimize=False):
+
+    combinations = list(itertools.product(vec_options, model_options, sw_options))
 
     global_best_train_fitness = float('inf') if minimize else float('-inf')
     global_best_val_fitness = float('inf') if minimize else float('-inf')
     best_combo = None
 
-    # Pre-tokenize data for each stopword configuration
-    pretokenized_dict = {
-        sw: tokenize_with_stopwords(sw_mode=sw, X=X_train)
-        for sw in sw_options
-    }
 
-    cv = StratifiedKFold(
-        n_splits=n_splits,
-        shuffle=True,
-        random_state=42
-    )
+    print(f'Grid Search starting\n{len(combinations)} combinations being tested')
+    print('-' * 60)
 
-    splits = list(cv.split(X_train, y_train))
+    print("Pre-tokenizing data for each stopwords mode...")
+    pretokenized_dict = {}
 
-    total = len(vec_options) * len(sw_options) * len(model_options)
-    counter = 0
+    for sw_option in sw_options:
+        pretokenized_dict[sw_option] = tokenize_with_stopwords(sw_mode=sw_option, X=X_train)
 
-    for vec_name in vec_options:
 
-        for sw_option in sw_options:
+    cv = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=42)
 
-            print(f'\nVectorizer: {vec_name} | Stopwords: {sw_option}')
+    for idx, combo in enumerate(combinations):
+        vec_name, model_name, sw_option = combo
+        print(f'Testing combo # {idx+1}: {combo}')
 
-            tokenized_data = pretokenized_dict[sw_option]
+        tokenized_data = pretokenized_dict[sw_option]
+        combo_train_fit = []
+        combo_val_fit = []
 
-            # Store scores for each classification model
-            scores = {
-                model: {'train': [], 'val': []}
-                for model in model_options
-            }
+        for train_index, val_index in cv.split(X_train, y_train):
+            tokenized_tr = [tokenized_data[i] for i in train_index]
+            tokenized_va = [tokenized_data[i] for i in val_index]
 
-            for train_index, val_index in splits:
+            y_tr = y_train.iloc[train_index]
+            y_va = y_train.iloc[val_index]
 
-                tokenized_tr = [tokenized_data[i] for i in train_index]
-                tokenized_va = [tokenized_data[i] for i in val_index]
+            # Extract features (Word2Vec/Doc2Vec train strictly on tokenized_tr per fold)
+            Xtrain_ft, Xval_ft = feature_extractor(vec_name, tokenized_tr, tokenized_va, sw_option)
 
-                y_tr = y_train.iloc[train_index]
-                y_va = y_train.iloc[val_index]
+            base_model = choose_model(model_name)
+            base_model.fit(Xtrain_ft, y_tr)
 
-                # Feature extraction only once per fold
-                Xtrain_ft, Xval_ft = feature_extractor(
-                    vec_name, tokenized_tr, tokenized_va
-                )
+            train_predictions = base_model.predict(Xtrain_ft)
+            val_predictions = base_model.predict(Xval_ft)
 
-                # Test all classification models
-                for model_name in model_options:
+            train_score = f1_score(y_tr, train_predictions, average='weighted', zero_division=0)
+            val_score = f1_score(y_va, val_predictions, average='weighted', zero_division=0)
 
-                    base_model = choose_model(model_name)
-                    base_model.fit(Xtrain_ft, y_tr)
+            combo_train_fit.append(train_score)
+            combo_val_fit.append(val_score)
 
-                    train_pred = base_model.predict(Xtrain_ft)
-                    val_pred = base_model.predict(Xval_ft)
+        avg_train_fitness = np.mean(combo_train_fit)
+        avg_val_fitness = np.mean(combo_val_fit)
+        print(f"Combo #{idx+1} {combo} -> Avg Train: {avg_train_fitness:.4f} | Avg Val: {avg_val_fitness:.4f}")
 
-                    scores[model_name]['train'].append(
-                        f1_score(y_tr, train_pred,
-                                 average='macro', zero_division=0)
-                    )
+        is_better = (avg_val_fitness < global_best_val_fitness) if minimize else (avg_val_fitness > global_best_val_fitness)
+        if is_better:
+            global_best_val_fitness = avg_val_fitness
+            global_best_train_fitness = avg_train_fitness
+            best_combo = combo
 
-                    scores[model_name]['val'].append(
-                        f1_score(y_va, val_pred,
-                                 average='macro', zero_division=0)
-                    )
-
-            # Compare average CV scores for each model
-            for model_name in model_options:
-
-                avg_train = np.mean(scores[model_name]['train'])
-                avg_val = np.mean(scores[model_name]['val'])
-
-                counter += 1
-
-                print(f'{counter}/{total} - {model_name}: '
-                      f'Train={avg_train:.4f}, Val={avg_val:.4f}')
-
-                is_better = (
-                    avg_val < global_best_val_fitness
-                    if minimize
-                    else avg_val > global_best_val_fitness
-                )
-
-                if is_better:
-                    global_best_val_fitness = avg_val
-                    global_best_train_fitness = avg_train
-                    best_combo = (vec_name, model_name, sw_option)
-
-    print(f'\nBest combo: {best_combo}')
-    print(f'Train fitness: {global_best_train_fitness}')
-    print(f'Validation fitness: {global_best_val_fitness}')
-
+    print(f'\nBest combo: {best_combo}\nTrain fitness: {global_best_train_fitness}\nValidation fitness: {global_best_val_fitness}')
     return best_combo, global_best_train_fitness, global_best_val_fitness
 
 def fold_score_calculator(y_pred, y_test):
     
     # Compute classification scores (accuracy, precision, recall, F1, AUC) for the fold.
     acc = metrics.accuracy_score(y_test, y_pred)
-    prec = metrics.precision_score(y_test, y_pred, average='weighted')
+    prec = metrics.precision_score(y_test, y_pred, average='weighted', zero_division=0)
     recall = metrics.recall_score(y_test, y_pred, average='weighted')
     f1 = metrics.f1_score(y_test, y_pred, average='macro')
 
