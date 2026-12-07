@@ -548,7 +548,7 @@ def w2v_output(tokens_list, model, vector_size):
     
 # Function to apply Feature Extractor
 
-def feature_extractor(vec_name, tokenized_train, tokenized_val, pretrained_model=None):
+def feature_extractor(vec_name, tokenized_train, tokenized_val):
 
 
     if vec_name == 'DictVectorizer':
@@ -573,7 +573,7 @@ def feature_extractor(vec_name, tokenized_train, tokenized_val, pretrained_model
     elif vec_name == 'Word2Vec':
         vector_size = 300
 
-        model = Word2Vec(sentences=tokenized_train, vector_size=vector_size, window=5, min_count=1, workers=4)
+        model = Word2Vec(sentences=tokenized_train, vector_size=vector_size, window=5, min_count=1, workers=4, seed=42)
 
         return w2v_output(tokenized_train, model, vector_size), w2v_output(tokenized_val, model, vector_size)
 
@@ -736,7 +736,7 @@ def grid_search(vec_options, model_options, sw_options, X_train, y_train,
             y_va = y_train.iloc[val_index]
 
             # Extract features (Word2Vec/Doc2Vec train strictly on tokenized_tr per fold)
-            Xtrain_ft, Xval_ft = feature_extractor(vec_name, tokenized_tr, tokenized_va, sw_option)
+            Xtrain_ft, Xval_ft = feature_extractor(vec_name, tokenized_tr, tokenized_va)
 
             base_model = choose_model(model_name)
             base_model.fit(Xtrain_ft, y_tr)
