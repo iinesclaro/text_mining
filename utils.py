@@ -34,6 +34,93 @@ from sklearn.feature_extraction import DictVectorizer
 from sklearn.feature_extraction.text import CountVectorizer, TfidfVectorizer
 from gensim.models import Word2Vec, Doc2Vec
 from gensim.models.doc2vec import TaggedDocument
+
+# DUPLICATES FUNCTIONS
+
+def filter_valid_lyrics(data):
+    valid = data['lyrics'].apply(
+        lambda text: isinstance(text, str) and text.strip() != ''
+    )
+    return data.loc[valid].copy()
+
+def remove_duplicated_lyrics(x_train, y_train, x_test):
+    """Remove duplicate lyrics from train while leaving test unchanged.
+
+    Keep the first occurrence of each non-empty lyric in train, then
+    remove train lyrics that also occur in test.
+
+    Preserve original indexes, target types and feature-target alignment.
+    """
+    if 'lyrics' not in x_train.columns:
+        raise ValueError("x_train must contain a 'lyrics' column.")
+
+    if 'lyrics' not in x_test.columns:
+        raise ValueError("x_test must contain a 'lyrics' column.")
+
+    if len(x_train) != len(y_train):
+        raise ValueError(
+            "x_train and y_train must have the same number of rows."
+        )
+
+    train_lyrics = x_train['lyrics'].str.strip()
+    test_lyrics = x_test['lyrics'].str.strip()
+
+    keep_train = (
+        train_lyrics.notna()
+        & train_lyrics.ne('')
+        & ~train_lyrics.duplicated(keep='first')
+        & ~train_lyrics.isin(test_lyrics.dropna())
+    )
+
+    return (
+        x_train.loc[keep_train].copy(),
+        y_train.loc[keep_train].copy(),
+        x_test.copy()
+    )
+
+# ARTISTS FROM SONGS
+
+def artist_from_title(title):
+    if not isinstance(title, str):
+        return None
+
+    # Remove common translation suffixes
+    cleaned_title = re.sub(
+        r'\s*(english\s+)?translations?\s*$'
+        r'|\s*traduc\w*\s*$'
+        r'|\s*traduction\s*$'
+        r'|\s*\(.*?translat\w*\)\s*$',
+        '',
+        title,
+        flags=re.I
+    )
+
+    parts = re.split(r'\s[-–—]\s', cleaned_title, maxsplit=1)
+
+    return parts[0].strip() if len(parts) == 2 else None
+
+def correct_translation_artists(df):
+    result = df.copy()
+
+    translation_mask = result['artist'].astype('string').str.contains(
+        r'\bgenius\b.*\b(?:translat\w*|trad\w*|romaniz\w*|romanis\w*|transliter\w*)\b',
+        case=False,
+        na=False,
+        regex=True
+    )
+
+    inferred_artists = result.loc[translation_mask, 'title'].apply(
+        artist_from_title
+    )
+
+    valid_inferences = inferred_artists.notna() & inferred_artists.ne('')
+
+    result.loc[valid_inferences.index[valid_inferences], 'artist'] = (
+        inferred_artists.loc[valid_inferences]
+    )
+
+    return result
+
 # INITIALIZATIONS
 
 sentence_tokenizer = PunktSentenceTokenizer()
@@ -419,7 +506,7 @@ def clean_lyrics(text,
                    lemmatization = False,
                    stemming = False, 
                    remove_stopwords = False,
-                   custom_stopwords = True, 
+                   stopword_mode = 'none', 
                    tokenized_output = False, 
                    sentence_output = False):
 
@@ -495,7 +582,7 @@ def clean_lyrics(text,
     ]
 
     if remove_stopwords:
-        tokens = stopword_remover(tokens, custom = custom_stopwords)
+        tokens = stopword_remover(tokens, custom = stopword_mode)
 
     if lemmatization:
         tagged_tokens = pos_tag(tokens)
@@ -512,6 +599,15 @@ def clean_lyrics(text,
         text = sentence_tokenizer.tokenize(text)
 
     return text
+
+
+def clean_title(title):
+    '''Lowercase title with only letters/digits/apostrophes kept.'''
+    if not isinstance(title, str):
+        return ''
+    title = normalize_apostrophes(title).lower()
+    title = re.sub(r"[^a-z0-9' ]+", ' ', title)
+    return normalize_whitespaces(title)
 
 
 # Function to infer vectors for documents
