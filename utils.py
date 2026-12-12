@@ -4,7 +4,7 @@ import re
 import unicodedata
 import numpy as np
 import itertools
-
+import pandas as pd
 from nltk.corpus import stopwords
 from nltk.tokenize import word_tokenize
 from nltk import pos_tag
@@ -618,15 +618,24 @@ def infer_vectors(model, docs):
 
 # -------------------------------------------------------------------------
 
+def _prepare_text_series(X):
+    """Convert a DataFrame, Series, or iterable into a 1D list of text strings."""
+    if isinstance(X, pd.DataFrame):
+        combined = X.fillna("").agg(" ".join, axis=1)
+        return combined.tolist()
+    if isinstance(X, pd.Series):
+        return ["" if pd.isna(doc) else str(doc) for doc in X]
+    return ["" if doc is None or (isinstance(doc, float) and np.isnan(doc)) else str(doc) for doc in X]
+
+
 def tokenize_with_stopwords(sw_mode, X):
+    docs = _prepare_text_series(X)
     tokens_list = []
-    for doc in X:
-        if isinstance(doc, str):
+    for doc in docs:
+        if isinstance(doc, str) and doc.strip():
             tokens_list.append(stopword_remover(doc.split(), sw_mode))
         else:
-            # If it's a NaN/float/etc., append an empty list so it doesn't crash
             tokens_list.append([])
-
     return tokens_list
 
 def to_dict_list(tokenized_list):
@@ -868,6 +877,69 @@ def fold_score_calculator(y_pred, y_test):
     f1 = metrics.f1_score(y_test, y_pred, average='macro')
 
     return (acc, prec, recall, f1)
+
+STYLE_FEATURE_COLUMNS = [
+    'log_n_words', 'log_n_lines', 'avg_line_words', 'avg_word_len',
+    'unique_word_ratio', 'repeated_line_ratio', 'paren_line_ratio',
+    'non_ascii_ratio', 'upper_ratio', 'exclam_per_word', 'question_per_word',
+    'log_n_tags', 'tag_colon_ratio', 'log_verse_tags', 'log_chorus_tags',
+    'log_hook_tags', 'log_bridge_tags', 'log_intro_tags', 'log_outro_tags',
+    'title_n_words', 'title_has_paren', 'log_views',
+]
+SECTION_TAG_PATTERN = re.compile(r'\[([^\]\n]{1,80})\]')
+
+def style_features(text, title='', views=0):
+    '''
+    Structural / stylistic features computed on the RAW lyrics (before cleaning
+    removes newlines, section tags and punctuation). Returns a dict with the
+    keys in STYLE_FEATURE_COLUMNS. Must be applied identically to train and test.
+    '''
+    text = text if isinstance(text, str) else ''
+    title = title if isinstance(title, str) else ''
+    try:
+        views = float(views)
+    except (TypeError, ValueError):
+        views = 0.0
+
+    tags = SECTION_TAG_PATTERN.findall(text)
+    body = SECTION_TAG_PATTERN.sub(' ', text)
+    lines = [l.strip() for l in body.split('\n') if l.strip()]
+    words = re.findall(r"[A-Za-z']+", body.lower())
+
+    n_words = len(words)
+    n_lines = len(lines)
+    letters = [c for c in body if c.isalpha()]
+    lower_lines = [l.lower() for l in lines]
+    tags_lower = [t.lower() for t in tags]
+
+    def n_tag(keyword):
+        return sum(keyword in t for t in tags_lower)
+
+    return {
+        'log_n_words': np.log1p(n_words),
+        'log_n_lines': np.log1p(n_lines),
+        'avg_line_words': n_words / n_lines if n_lines else 0.0,
+        'avg_word_len': (sum(len(w) for w in words) / n_words) if n_words else 0.0,
+        'unique_word_ratio': len(set(words)) / n_words if n_words else 0.0,
+        'repeated_line_ratio': 1 - len(set(lower_lines)) / n_lines if n_lines else 0.0,
+        'paren_line_ratio': sum('(' in l for l in lines) / n_lines if n_lines else 0.0,
+        'non_ascii_ratio': sum(ord(c) > 127 for c in body) / len(body) if body else 0.0,
+        'upper_ratio': sum(c.isupper() for c in letters) / len(letters) if letters else 0.0,
+        'exclam_per_word': body.count('!') / n_words if n_words else 0.0,
+        'question_per_word': body.count('?') / n_words if n_words else 0.0,
+        'log_n_tags': np.log1p(len(tags)),
+        'tag_colon_ratio': sum(':' in t for t in tags) / len(tags) if tags else 0.0,
+        'log_verse_tags': np.log1p(n_tag('verse')),
+        'log_chorus_tags': np.log1p(n_tag('chorus')),
+        'log_hook_tags': np.log1p(n_tag('hook')),
+        'log_bridge_tags': np.log1p(n_tag('bridge')),
+        'log_intro_tags': np.log1p(n_tag('intro')),
+        'log_outro_tags': np.log1p(n_tag('outro')),
+        'title_n_words': len(title.split()),
+        'title_has_paren': float('(' in title),
+        'log_views': np.log1p(max(views, 0.0)),
+    }
+
 
 
 
