@@ -10,3 +10,5 @@ scikit-learn
 gensim
 scipy
 openpyxl
+textblob
+plotly
