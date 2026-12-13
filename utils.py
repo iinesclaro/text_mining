@@ -13,6 +13,8 @@ from nltk.stem import WordNetLemmatizer
 from nltk.stem import PorterStemmer
 from nltk.tokenize import PunktSentenceTokenizer
 from joblib import Parallel, delayed
+import scipy.sparse as sp
+
 
 # models
 from sklearn.linear_model import LogisticRegression
@@ -628,6 +630,29 @@ def _prepare_text_series(X):
         return ["" if pd.isna(doc) else str(doc) for doc in X]
     return ["" if doc is None or (isinstance(doc, float) and np.isnan(doc)) else str(doc) for doc in X]
 
+def _to_int32_sparse(mat):
+  if not sp.issparse(mat):
+    return mat
+
+  mat = mat.tocsr()
+  max_int32 = np.iinfo(np.int32).max
+
+  if mat.indices.size > 0 and mat.indices.max() > max_int32:
+    raise ValueError(
+        f"Sparse indices max ({mat.indices.max()}) exceeds int32 max"
+        f" ({max_int32})."
+    )
+  if mat.indptr.size > 0 and mat.indptr.max() > max_int32:
+    raise ValueError(
+        f"Sparse indptr max ({mat.indptr.max()}) exceeds int32 max ({max_int32})."
+    )
+
+  if mat.indices.dtype != np.int32:
+    mat.indices = mat.indices.astype(np.int32, copy=False)
+  if mat.indptr.dtype != np.int32:
+    mat.indptr = mat.indptr.astype(np.int32, copy=False)
+
+  return mat
 
 def tokenize_with_stopwords(sw_mode, X):
     docs = _prepare_text_series(X)
@@ -655,43 +680,63 @@ def w2v_output(tokens_list, model, vector_size):
 # Function to apply Feature Extractor
 
 def feature_extractor(vec_name, tokenized_train, tokenized_val):
+  if vec_name == "DictVectorizer":
+    train_dict = to_dict_list(tokenized_train)
+    val_dict = to_dict_list(tokenized_val)
 
+    dv = DictVectorizer(sparse=True)
+    X_tr, X_va = dv.fit_transform(train_dict), dv.transform(val_dict)
 
-    if vec_name == 'DictVectorizer':
-        train_dict =to_dict_list(tokenized_train)
-        val_dict = to_dict_list(tokenized_val)
+  elif vec_name == "CountVectorizer" or vec_name == "TfidfVectorizer":
+    raw_train = list_to_raw_text(tokenized_train)
+    raw_val = list_to_raw_text(tokenized_val)
 
-        dv = DictVectorizer(sparse=True)
-        return dv.fit_transform(train_dict), dv.transform(val_dict)
-    
-    elif vec_name == 'CountVectorizer' or vec_name == 'TfidfVectorizer':
+    if vec_name == "CountVectorizer":
+      model = CountVectorizer(max_features=10000, min_df=5)
+    else:
+      model = TfidfVectorizer(max_features=10000, min_df=5)
 
-        raw_train = list_to_raw_text(tokenized_train)
-        raw_val = list_to_raw_text(tokenized_val)
+    X_tr, X_va = model.fit_transform(raw_train), model.transform(raw_val)
 
-        if vec_name == 'CountVectorizer':
-            model = CountVectorizer(max_features=10000, min_df=5)
-        elif vec_name == 'TfidfVectorizer':
-            model = TfidfVectorizer(max_features=10000, min_df=5)
+  elif vec_name == "Word2Vec":
+    vector_size = 300
+    model = Word2Vec(
+        sentences=tokenized_train,
+        vector_size=vector_size,
+        window=5,
+        min_count=1,
+        workers=4,
+        seed=42,
+    )
+    X_tr = w2v_output(tokenized_train, model, vector_size)
+    X_va = w2v_output(tokenized_val, model, vector_size)
 
-        return model.fit_transform(raw_train), model.transform(raw_val)
+  elif vec_name == "Doc2Vec":
+    vector_size = 300
+    tagged_tr = [
+        TaggedDocument(words=doc, tags=[str(i)])
+        for i, doc in enumerate(tokenized_train)
+    ]
+    model = Doc2Vec(
+        vector_size=vector_size,
+        window=5,
+        min_count=1,
+        epochs=5,
+        workers=4,
+        seed=42,
+    )
+    model.build_vocab(tagged_tr)
+    model.train(
+        tagged_tr, total_examples=model.corpus_count, epochs=model.epochs
+    )
+    X_tr = np.array([model.infer_vector(doc) for doc in tokenized_train])
+    X_va = np.array([model.infer_vector(doc) for doc in tokenized_val])
 
-    elif vec_name == 'Word2Vec':
-        vector_size = 300
+  else:
+    raise ValueError(f"Unknown vectorizer: {vec_name}")
 
-        model = Word2Vec(sentences=tokenized_train, vector_size=vector_size, window=5, min_count=1, workers=4, seed=42)
+  return _to_int32_sparse(X_tr), _to_int32_sparse(X_va)
 
-        return w2v_output(tokenized_train, model, vector_size), w2v_output(tokenized_val, model, vector_size)
-
-    elif vec_name == 'Doc2Vec':
-        vector_size = 300
-
-        tagged_tr = [TaggedDocument(words=doc, tags=[str(i)]) for i, doc in enumerate(tokenized_train)]
-        model = Doc2Vec(vector_size=vector_size, window=5, min_count=1, epochs=5, workers=4)
-        model.build_vocab(tagged_tr)
-        model.train(tagged_tr, total_examples=model.corpus_count, epochs=model.epochs)
-        
-        return np.array([model.infer_vector(doc) for doc in tokenized_train]), np.array([model.infer_vector(doc) for doc in tokenized_val])
 
 
 
@@ -705,8 +750,9 @@ def choose_model(model_name):
     elif model_name == 'NeuralNetwork':
         return MLPClassifier(max_iter=500, random_state=42, early_stopping=True)
 
-    elif model_name == 'LinearSCV':
-        return LinearSVC(random_state=42, class_weight='balanced')
+    elif model_name == 'LinearSVC':
+        return LinearSVC(C=0.1, tol=1e-2,max_iter=5000, random_state=42, class_weight='balanced')
+    
 
 
 def grid_search(vec_options, model_options, sw_options, X_train, y_train,
@@ -755,8 +801,8 @@ def grid_search(vec_options, model_options, sw_options, X_train, y_train,
             train_predictions = base_model.predict(Xtrain_ft)
             val_predictions = base_model.predict(Xval_ft)
 
-            train_score = f1_score(y_tr, train_predictions, average='weighted', zero_division=0)
-            val_score = f1_score(y_va, val_predictions, average='weighted', zero_division=0)
+            train_score = f1_score(y_tr, train_predictions, average='macro', zero_division=0)
+            val_score = f1_score(y_va, val_predictions, average='macro', zero_division=0)
 
             combo_train_fit.append(train_score)
             combo_val_fit.append(val_score)
