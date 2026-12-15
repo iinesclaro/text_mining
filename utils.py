@@ -12,7 +12,6 @@ from nltk.corpus import wordnet
 from nltk.stem import WordNetLemmatizer
 from nltk.stem import PorterStemmer
 from nltk.tokenize import PunktSentenceTokenizer
-from joblib import Parallel, delayed
 import scipy.sparse as sp
 
 
@@ -296,8 +295,7 @@ def contains_handle(text):
             return False
     
     return bool(re.search(handle_pattern, text))
-    # this regex pattern searches for @ that are not preceeded by words
-    # example: matches @username but does not match 20241111@novaims.unl.pt, since there is a 1 before it
+
 
 
 def contains_hashtag(text):
@@ -318,8 +316,6 @@ def contains_hashtag(text):
         return False
 
     return bool(re.search(hashtag_pattern, text))
-    # this regex pattern searches for # that are not preceeded by words.
-    # example: matches #textmining but does not match example#tag or text#mining@email.
 
 
 def contains_url(text):
@@ -340,8 +336,6 @@ def contains_url(text):
         return False
 
     return bool(re.search(url_pattern, text, flags=re.IGNORECASE))
-    # this pattern matches websites starting with http://, https://, or www. followed by a non-whitespace character.
-    # example: matches http://example.org or https://example.pt but does not match google.com.
 
 def contains_newline(text):
     '''
